@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       ambassadors: {
         Row: {
+          questions_paused: boolean
           bio: string | null
           dept: string | null
           grad_year: number | null
@@ -23,6 +24,7 @@ export type Database = {
           school_id: string
         }
         Insert: {
+          questions_paused?: boolean
           bio?: string | null
           dept?: string | null
           grad_year?: number | null
@@ -30,6 +32,7 @@ export type Database = {
           school_id: string
         }
         Update: {
+          questions_paused?: boolean
           bio?: string | null
           dept?: string | null
           grad_year?: number | null

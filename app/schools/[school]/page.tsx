@@ -20,7 +20,7 @@ type SchoolRow = Database['public']['Tables']['schools']['Row'] & {
   // TODO: regenerate app/lib/database.types.ts — DB has `short_name` but types are stale
   short_name: string
 }
-type UserRow = Database['public']['Tables']['users']['Row']
+type UserRow = Pick<Database['public']['Tables']['users']['Row'], 'id' | 'name'>
 type AmbassadorRow = Database['public']['Tables']['ambassadors']['Row']
 type PostRow = Database['public']['Tables']['posts']['Row']
 
@@ -121,11 +121,11 @@ export default function SchoolPage() {
         supabase.from('schools').select('*').eq('id', schoolSlug).maybeSingle(),
         supabase
           .from('ambassadors')
-          .select('*, user:users!ambassadors_id_fkey(*)')
+          .select('*, user:users!ambassadors_id_fkey(id,name)')
           .eq('school_id', schoolSlug),
         supabase
           .from('posts')
-          .select('*, author:users!posts_author_id_fkey(*)')
+          .select('*, author:users!posts_author_id_fkey(id,name)')
           .eq('school_id', schoolSlug)
           .order('pinned', { ascending: false })
           .order('created_at', { ascending: false }),

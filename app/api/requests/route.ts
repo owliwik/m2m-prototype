@@ -51,6 +51,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '至少选一位大使' }, { status: 400 })
   }
 
+  const { data: eligible, error: lookupError } = await admin.from('ambassadors')
+    .select('id').eq('school_id', schoolId).eq('questions_paused', false).in('id', ambassadorIds)
+  if (lookupError) return NextResponse.json({ error: '校友状态查询失败' }, { status: 503 })
+  if (eligible.length !== ambassadorIds.length) {
+    return NextResponse.json({ error: '校友已暂停或选择有误，请刷新后重新选择' }, { status: 409 })
+  }
+
   // Insert request
   const { data: requestRow, error: reqErr } = await admin
     .from('requests')

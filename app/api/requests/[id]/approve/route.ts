@@ -65,7 +65,7 @@ export async function POST(
     .select(
       `
       ambassador_id,
-      ambassador:ambassadors(
+      ambassador:ambassadors(questions_paused,
         user:users!ambassadors_id_fkey(name, email)
       )
       `,
@@ -89,7 +89,11 @@ export async function POST(
   const targets = requestedIds
     ? (assignments ?? []).filter(a => requestedIds.includes(a.ambassador_id))
     : (assignments ?? [])
-  const email = await notifyAmbassadors(request, targets, req.nextUrl.origin)
+  const enabled = targets.filter(a => pickOne(a.ambassador)?.questions_paused === false)
+  const delivery = targets.length && !enabled.length
+    ? { sent: 0, failed: 0, failedIds: [] }
+    : await notifyAmbassadors(request, enabled, req.nextUrl.origin)
+  const email = { ...delivery, skipped: targets.length - enabled.length }
 
   return NextResponse.json({ ok: true, email })
 }
@@ -107,8 +111,8 @@ type RequestRow = {
 type Assignment = {
   ambassador_id: string
   ambassador:
-    | { user: { name: string; email: string } | { name: string; email: string }[] | null }
-    | { user: { name: string; email: string } | { name: string; email: string }[] | null }[]
+    | { questions_paused: boolean; user: { name: string; email: string } | { name: string; email: string }[] | null }
+    | { questions_paused: boolean; user: { name: string; email: string } | { name: string; email: string }[] | null }[]
     | null
 }
 

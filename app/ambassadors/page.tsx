@@ -12,7 +12,7 @@ type SchoolRow = Database['public']['Tables']['schools']['Row'] & {
   // TODO: regenerate app/lib/database.types.ts — DB has added `short_name` but types are stale
   short_name: string
 }
-type UserRow = Database['public']['Tables']['users']['Row']
+type UserRow = Pick<Database['public']['Tables']['users']['Row'], 'id' | 'name'>
 type PostPreview = Pick<
   Database['public']['Tables']['posts']['Row'],
   'id' | 'kind' | 'content_type' | 'title' | 'question' | 'body'
@@ -87,7 +87,7 @@ export default function AmbassadorsPage() {
         supabase
           .from('ambassadors')
           .select(
-            '*, user:users(*, posts!posts_author_id_fkey(id, kind, content_type, title, question, body)), school:schools(*)',
+            '*, user:users(id,name, posts!posts_author_id_fkey(id, kind, content_type, title, question, body)), school:schools(*)',
           ),
       ])
       if (cancelled) return

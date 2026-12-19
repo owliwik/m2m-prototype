@@ -164,6 +164,9 @@ export default function AdminPage() {
       return
     }
 
+    if (payload?.email?.skipped) {
+      window.alert('有 ' + payload.email.skipped + ' 位校友已暂停或状态不可用，未发邮件。请跟进此问题：' + id)
+    }
     if (kind === 'approve' && payload?.email?.failed > 0) {
       setEmailRetryTargets(targets => ({
         ...targets,

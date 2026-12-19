@@ -6,9 +6,7 @@ export const STEP_NAVY = '#1e3a6e'
 export const CRIMSON = '#A83131'
 
 export function emailLooksValid(email: string) {
-  const at = email.indexOf('@')
-  return at > 0
-  // return at > 0 && email.toLowerCase().endsWith('@bhsfic.com')
+  return /^[^@\s]+@bhsfic\.com$/i.test(email.trim())
 }
 
 export function zhAuthError(msg: string): string {

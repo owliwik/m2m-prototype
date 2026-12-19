@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  --font-noto-serif: "Noto Serif SC", "Songti SC", SimSun, serif;
+  --font-noto-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --m2m-navy: #1F4388;
   --m2m-crimson: #A83131;
   --m2m-black: #000000;

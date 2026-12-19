@@ -34,7 +34,7 @@ const contentTypeColors: Record<string, { bg: string; fg: string }> = {
 
 type SchoolRow = Database['public']['Tables']['schools']['Row']
 type PostRow = Database['public']['Tables']['posts']['Row']
-type UserRow = Database['public']['Tables']['users']['Row']
+type UserRow = Pick<Database['public']['Tables']['users']['Row'], 'id' | 'name'>
 
 type PostWithRels = PostRow & {
   author: Pick<UserRow, 'id' | 'name'>
@@ -295,7 +295,7 @@ export default function FeedPage() {
       const [postsRes, schoolsRes] = await Promise.all([
         supabase
           .from('posts')
-          .select('*, author:users!posts_author_id_fkey(*), school:schools(*)')
+          .select('*, author:users!posts_author_id_fkey(id,name), school:schools(*)')
           .eq('visibility', 'public')
           .order('pinned', { ascending: false })
           .order('created_at', { ascending: false }),

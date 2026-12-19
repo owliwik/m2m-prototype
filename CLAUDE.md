@@ -192,3 +192,6 @@ npm run build    # PR 前必须通过
 - 不要在 `.claude/worktrees/` 里工作后把 worktree 目录提交进仓库；该目录已 gitignore。
 - 不确定页面或页面间状态时，先看 `docs/` 和代码，不要猜；仍不确定就问。
 - 每次工作结束前更新 `docs/STATUS.md`，哪怕只有一行（Claude Code 里可以用 `/wrap-up`）。
+
+## 试点补丁
+先在隔离库执行 docs/sql/pilot.sql（ambassadors.questions_paused），重新生成类型。GET/POST /api/preferences 使用当前用户身份。暂停阻止新指派和审核/重发时读取到暂停状态后的提问邮件，不撤回在途邮件或历史问题。全员暂停请管理员跟进。回退应用时先停发，旧版本不识别暂停。注册限校邮，已有校友保留登录；须另验 Supabase Auth、邮箱列权限及私密帖策略。

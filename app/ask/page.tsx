@@ -1,14 +1,14 @@
 'use client'
 
 import { useState, useEffect, Suspense } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/app/lib/supabase'
 import { useRequireAuth } from '@/app/lib/auth'
 import type { Database } from '@/app/lib/database.types'
 
 type SchoolRow = Database['public']['Tables']['schools']['Row']
 type AmbassadorRow = Database['public']['Tables']['ambassadors']['Row']
-type UserRow = Database['public']['Tables']['users']['Row']
+type UserRow = Pick<Database['public']['Tables']['users']['Row'], 'id' | 'name'>
 type AmbassadorWithRels = AmbassadorRow & { user: UserRow; school: SchoolRow }
 
 type CommPref = '文字回复' | '视频或电话' | '微信'
@@ -36,12 +36,26 @@ export default function AskPage() {
 }
 
 function AskPageInner() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
+  const { user, ready } = useRequireAuth()
+  if (!ready || !user) return <p>加载中…</p>
+  return <AskForm key={user.id} userId={user.id} />
+}
 
-  // Auth gate
-  const { user, ready: authReady } = useRequireAuth()
-  const userId = user?.id ?? null
+function readDraft(key: string) {
+  try {
+    const d = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (typeof d?.question === 'string' && d.expires > Date.now()) return d
+    localStorage.removeItem(key)
+  } catch { /* Storage may be blocked in private browsing. */ }
+  return null
+}
+
+function AskForm({ userId }: { userId: string }) {
+  const searchParams = useSearchParams()
+  const draftKey = 'm2m:ask:v1:' + userId
+  const [draft] = useState(() => readDraft(draftKey))
+  const [storageError, setStorageError] = useState(false)
+  const [targetEdited, setTargetEdited] = useState(false)
 
   const [step, setStep] = useState(1)
   const [done, setDone] = useState(false)
@@ -57,9 +71,24 @@ function AskPageInner() {
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   // Step 1: question
-  const [question, setQuestion] = useState('')
-  const [visibility, setVisibility] = useState<Visibility>('public')
-  const [identity, setIdentity] = useState<Identity>('anonymous')
+  const [question, setQuestion] = useState<string>(draft?.question ?? '')
+  const [visibility, setVisibility] = useState<Visibility>(draft?.visibility === 'private' ? 'private' : 'public')
+  const [identity, setIdentity] = useState<Identity>(draft?.identity === 'real' ? 'real' : 'anonymous')
+
+  useEffect(() => {
+    if (done) return
+    try {
+      if (question) {
+        const expires = Date.now() + 24 * 60 * 60 * 1000
+        localStorage.setItem(draftKey, JSON.stringify({ question, identity, visibility, expires }))
+      } else {
+        localStorage.removeItem(draftKey)
+      }
+      setStorageError(false)
+    } catch {
+      setStorageError(true)
+    }
+  }, [draftKey, question, identity, visibility, done])
 
   // Step 2: target — selectedSchool holds a DB school id
   const [selectedSchool, setSelectedSchool] = useState<string | null>(null)
@@ -71,14 +100,13 @@ function AskPageInner() {
 
   // Load schools + ambassadors
   useEffect(() => {
-    if (!authReady) return
     let cancelled = false
     async function load() {
       const [schoolsRes, ambsRes] = await Promise.all([
         supabase.from('schools').select('*').order('name_zh'),
         supabase
           .from('ambassadors')
-          .select('*, user:users!ambassadors_id_fkey(*), school:schools(*)'),
+          .select('*, user:users!ambassadors_id_fkey(id,name), school:schools(*)').eq('questions_paused', false),
       ])
       if (cancelled) return
       if (schoolsRes.error || ambsRes.error) {
@@ -94,14 +122,13 @@ function AskPageInner() {
     return () => {
       cancelled = true
     }
-  }, [authReady])
+  }, [])
 
   // Pre-fill from URL params once data is loaded.
   // Intentionally sets state in an effect because the URL params must be
   // matched against async-fetched ambassadors/schools.
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (loading) return
+    if (loading || targetEdited) return
     const schoolParam = searchParams.get('school')
     const ambParam = searchParams.get('ambassador')
     if (ambParam) {
@@ -116,8 +143,7 @@ function AskPageInner() {
       const found = schools.find(s => s.id.toLowerCase() === schoolParam.toLowerCase())
       if (found) setSelectedSchool(found.id)
     }
-  }, [loading, searchParams, ambassadors, schools])
-  /* eslint-enable react-hooks/set-state-in-effect */
+  }, [loading, targetEdited, searchParams, ambassadors, schools])
 
   const selectedSchoolObj = selectedSchool
     ? schools.find(s => s.id === selectedSchool) ?? null
@@ -135,6 +161,7 @@ function AskPageInner() {
     .map(a => a.user.name)
 
   function toggleAmbassador(id: string) {
+    setTargetEdited(true)
     setSelectedAmbassadors(prev => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -146,18 +173,21 @@ function AskPageInner() {
   async function handleSubmit() {
     if (submitting) return
     if (!selectedSchool || selectedAmbassadors.size === 0) return
-    if (!userId) {
-      const search = typeof window !== 'undefined' ? window.location.search : ''
-      router.push(`/login?redirect=${encodeURIComponent('/ask' + search)}`)
-      return
-    }
     setSubmitting(true)
     setSubmitError(null)
+    try {
+      await submit()
+    } catch {
+      setSubmitError('未能确认提交结果，请先核实再重试。')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
+  async function submit() {
     const { data: { session } } = await supabase.auth.getSession()
     const token = session?.access_token
     if (!token) {
-      setSubmitting(false)
       setSubmitError('会话已过期，请重新登录')
       return
     }
@@ -181,13 +211,12 @@ function AskPageInner() {
     })
 
     const payload = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      setSubmitting(false)
+    if (!res.ok || !payload?.id) {
       setSubmitError(payload?.error ?? '提交失败，请稍后重试')
       return
     }
 
-    setSubmitting(false)
+    try { localStorage.removeItem(draftKey) } catch { setStorageError(true) }
     setDone(true)
   }
 
@@ -209,7 +238,7 @@ function AskPageInner() {
             收到了。我们会先看一遍，确认后转给 {selectedAmbNames.join('、')}。结果会发到你的邮箱。
           </p>
           <button
-            onClick={() => { setDone(false); setStep(1); setQuestion(''); setSelectedAmbassadors(new Set()) }}
+            onClick={() => { setDone(false); setStep(1); setQuestion(''); setTargetEdited(true); setSelectedSchool(null); setSelectedAmbassadors(new Set()) }}
             style={{ border: '1px solid #1F4388', color: '#1F4388', padding: '10px 24px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: 'pointer', backgroundColor: 'transparent', letterSpacing: '0.02em', fontFamily: 'var(--font-noto-sans), sans-serif', transition: 'background-color 150ms, color 150ms' }}
             onMouseEnter={e => { e.currentTarget.style.backgroundColor = '#1F4388'; e.currentTarget.style.color = '#FFFFFF' }}
             onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = '#1F4388' }}
@@ -222,7 +251,7 @@ function AskPageInner() {
   }
 
   // ─── Loading / error ───
-  if (loading || !authReady) {
+  if (loading) {
     return (
       <div style={{ backgroundColor: '#FFFFFF', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 24px' }}>
         <div style={{ fontSize: 13, color: '#8A8F9A', fontFamily: 'var(--font-noto-sans), sans-serif', letterSpacing: '0.04em' }}>
@@ -336,6 +365,13 @@ function AskPageInner() {
               </div>
             </div>
 
+            <p role="status" style={{ fontSize: 13, marginBottom: 16, color: storageError ? '#A83131' : '#52617A' }}>
+              {storageError ? '无法保存草稿，离开前请复制问题。' : question ? '问题和隐私设置已保存在本机，24 小时内可恢复。' : '填写后自动在本机保存草稿。'}
+              {question && <button type="button" style={{ marginLeft: 10, textDecoration: 'underline' }} onClick={() => {
+                if (window.confirm('清空问题并删除本机草稿？')) setQuestion('')
+              }}>清空草稿</button>}
+            </p>
+
             {/* Visibility */}
             <div style={{ marginBottom: 24 }}>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: '#0D0D0D', marginBottom: 10, fontFamily: 'var(--font-noto-sans), sans-serif' }}>
@@ -398,72 +434,43 @@ function AskPageInner() {
               你在问谁？
             </h2>
 
-            {/* School identity badge or select fallback */}
-            {selectedSchoolObj ? (
-              <div style={{ marginBottom: 28 }}>
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: 16,
-                  backgroundColor: schoolColor(selectedSchoolObj).bg,
-                  borderRadius: 10, padding: '18px 20px',
-                }}>
-                  <div style={{
-                    width: 52, height: 52, borderRadius: 10, flexShrink: 0,
-                    backgroundColor: schoolColor(selectedSchoolObj).fg,
-                    color: '#FFFFFF',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontFamily: 'var(--font-noto-serif), serif',
-                    fontSize: 24, fontWeight: 700,
-                  }}>
-                    {selectedSchoolObj.name_zh[0]}
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 17, fontWeight: 500, color: '#0D0D0D', fontFamily: 'var(--font-noto-sans), sans-serif', lineHeight: 1.3, marginBottom: 3 }}>
-                      {selectedSchoolObj.name_zh}
-                    </div>
-                    <div style={{ fontSize: 13, color: '#8A8F9A', fontFamily: 'var(--font-noto-sans), sans-serif' }}>
-                      {selectedSchoolObj.name_en}
-                    </div>
-                  </div>
-                </div>
+            <p style={{ fontSize: 14, color: '#8A8F9A', marginBottom: 24, fontFamily: 'var(--font-noto-sans), sans-serif', lineHeight: 1.6 }}>
+              {selectedSchool ? '可直接更换大学，问题会保留，请重新选择大使。' : '选一所学校，再选择你想咨询的大使。'}
+            </p>
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: '#0D0D0D', marginBottom: 8, fontFamily: 'var(--font-noto-sans), sans-serif' }}>
+                目标院校 <span style={{ color: '#A83131' }}>*</span>
+              </label>
+              <div style={{ position: 'relative' }}>
+                <select
+                  aria-label="目标院校"
+                  value={selectedSchool ?? ''}
+                  onChange={e => {
+                    const val = e.target.value
+                    setTargetEdited(true)
+                    setSubmitError(null)
+                    setSelectedSchool(val || null)
+                    setSelectedAmbassadors(new Set())
+                  }}
+                  style={{
+                    width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid #E2E5EA',
+                    fontSize: 16, fontFamily: 'var(--font-noto-sans), sans-serif', color: selectedSchool ? '#0D0D0D' : '#666',
+                    backgroundColor: '#FAFBFC', outline: 'none', appearance: 'none',
+                    backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238A8F9A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
+                    backgroundRepeat: 'no-repeat',
+                    backgroundPosition: 'right 14px center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <option value="">选择学校…</option>
+                  {schools.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.name_zh}{s.short_name ? `（${s.short_name}）` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : (
-              <>
-                <p style={{ fontSize: 14, color: '#8A8F9A', marginBottom: 24, fontFamily: 'var(--font-noto-sans), sans-serif', lineHeight: 1.6 }}>
-                  选一所学校，再选择你想咨询的大使。
-                </p>
-                <div style={{ marginBottom: 24 }}>
-                  <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: '#0D0D0D', marginBottom: 8, fontFamily: 'var(--font-noto-sans), sans-serif' }}>
-                    目标院校 <span style={{ color: '#A83131' }}>*</span>
-                  </label>
-                  <div style={{ position: 'relative' }}>
-                    <select
-                      value={selectedSchool ?? ''}
-                      onChange={e => {
-                        const val = e.target.value
-                        setSelectedSchool(val || null)
-                        setSelectedAmbassadors(new Set())
-                      }}
-                      style={{
-                        width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid #E2E5EA',
-                        fontSize: 14, fontFamily: 'var(--font-noto-sans), sans-serif', color: '#B0B5C0',
-                        backgroundColor: '#FAFBFC', outline: 'none', appearance: 'none',
-                        backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238A8F9A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
-                        backgroundRepeat: 'no-repeat',
-                        backgroundPosition: 'right 14px center',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <option value="">选择学校…</option>
-                      {schools.map(s => (
-                        <option key={s.id} value={s.id}>
-                          {s.name_zh}{s.short_name ? `（${s.short_name}）` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </>
-            )}
+            </div>
 
             {/* Ambassador list */}
             {selectedSchool && (
@@ -472,6 +479,7 @@ function AskPageInner() {
                   选择大使 <span style={{ color: '#A83131' }}>*</span>
                 </label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {!filteredAmbassadors.length && <p>该校暂无可接收提问的大使，请更换大学。</p>}
                   {filteredAmbassadors.map(amb => {
                     const isSelected = selectedAmbassadors.has(amb.id)
                     const sc = schoolColor(amb.school)

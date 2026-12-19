@@ -136,6 +136,7 @@ export default function InboxPage() {
 
   return (
     <div style={{ backgroundColor: '#FFFFFF', minHeight: '100vh' }}>
+      <Preferences />
       <PageHeader
         eyebrow="AMBASSADOR"
         title="我的收件箱"
@@ -449,4 +450,41 @@ function CenterMessage({ text }: { text: string }) {
       </div>
     </div>
   )
+}
+
+async function preference(paused?: boolean): Promise<boolean> {
+  const { data } = await supabase.auth.getSession()
+  if (!data.session) throw Error()
+  const res = await fetch('/api/preferences', {
+    method: paused === undefined ? 'GET' : 'POST',
+    headers: { Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+    body: paused === undefined ? undefined : JSON.stringify({ paused }),
+  })
+  if (!res.ok) throw Error()
+  return (await res.json()).paused
+}
+
+function Preferences() {
+  const [paused, setPaused] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    let live = true
+    preference().then(v => { if (live) setPaused(v) }).catch(() => { if (live) setError(true) })
+      .finally(() => { if (live) setBusy(false) })
+    return () => { live = false }
+  }, [])
+  async function change() {
+    setBusy(true)
+    setError(false)
+    try { setPaused(await preference(paused === null ? undefined : !paused)) }
+    catch { setError(true); setPaused(null) }
+    finally { setBusy(false) }
+  }
+  return <div style={{ padding: 16, background: '#F2F6FD', textAlign: 'center' }}>
+    <span aria-live="polite">{busy ? '正在同步…' : error ? '状态未确认' : paused ? '已暂停新提问及提问邮件' : '可接收提问及邮件'}</span>
+    <button disabled={busy} onClick={change} style={{ marginLeft: 16, textDecoration: 'underline' }}>
+      {paused === null ? '重新查询' : paused ? '恢复接收' : '暂停接收'}
+    </button>
+  </div>
 }

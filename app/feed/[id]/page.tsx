@@ -13,7 +13,7 @@ type SchoolRow = Database['public']['Tables']['schools']['Row'] & {
   // TODO: regenerate app/lib/database.types.ts — DB has `short_name` but types are stale
   short_name: string
 }
-type UserRow = Database['public']['Tables']['users']['Row']
+type UserRow = Pick<Database['public']['Tables']['users']['Row'], 'id' | 'name'>
 type PostRow = Database['public']['Tables']['posts']['Row']
 type CommentRow = Database['public']['Tables']['comments']['Row']
 
@@ -82,10 +82,10 @@ export default function PostPage() {
         .from('posts')
         .select(
           `*,
-           author:users!posts_author_id_fkey(*),
+           author:users!posts_author_id_fkey(id,name),
            school:schools(*),
-           questioner:users!posts_questioner_id_fkey(*),
-           comments(*, author:users!comments_author_id_fkey(*))`,
+           questioner:users!posts_questioner_id_fkey(id,name),
+           comments(*, author:users!comments_author_id_fkey(id,name))`,
         )
         .eq('id', id)
         .maybeSingle()
